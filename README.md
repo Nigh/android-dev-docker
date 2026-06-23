@@ -1,0 +1,188 @@
+# Android Dev Docker
+
+精简的 Android 开发 Docker 镜像，用于编译 Android 应用。
+
+## 镜像信息
+
+| 组件 | 版本 | 说明 |
+|------|------|------|
+| JDK | OpenJDK 21 | Eclipse Temurin |
+| Gradle | 8.9 | 预装 |
+| Android SDK | 35 (Android 15) | compileSdk 35 |
+| Build Tools | 35.0.0 | APK 构建 |
+| Platform Tools | 37.0.0 | adb 等工具 |
+
+## 快速开始
+
+### 拉取镜像
+
+```bash
+docker pull xianii/android-dev:latest
+```
+
+### 编译项目
+
+```bash
+# 编译 Debug APK
+docker run --rm -v "/path/to/project:/workspace" -w /workspace xianii/android-dev ./gradlew assembleDebug
+
+# 编译 Release APK
+docker run --rm -v "/path/to/project:/workspace" -w /workspace xianii/android-dev ./gradlew assembleRelease
+```
+
+### 交互式开发
+
+```bash
+docker run -it --rm -v "$(pwd):/workspace" xianii/android-dev bash
+```
+
+## 使用脚本
+
+项目提供以下便捷脚本：
+
+### compile.sh - 编译项目
+
+```bash
+# 用法: ./compile.sh <项目路径> [gradle 任务]
+./compile.sh /path/to/project assembleDebug
+```
+
+### run.sh - 运行容器
+
+```bash
+# 交互式运行
+./run.sh
+
+# 使用当前用户权限（需确保 SDK 目录可写）
+./run.sh --user
+```
+
+### test.sh - 测试镜像
+
+```bash
+./test.sh
+```
+
+## 适用范围
+
+### 支持的项目类型
+
+- Android 应用项目（使用 Gradle 构建）
+- Kotlin/Java 混合项目
+- Jetpack Compose 项目
+- 使用 Android Gradle Plugin 8.x 的项目
+
+### 版本要求
+
+| 组件 | 最低版本 | 推荐版本 |
+|------|----------|----------|
+| AGP | 8.0 | 8.7.3 |
+| Kotlin | 1.9 | 2.0.21 |
+| minSdk | 21 | 28 |
+| targetSdk | 35 | 35 |
+
+### 不支持的场景
+
+- 使用旧版 Gradle（<7.0）的项目
+- 需要 Google Play Services 的项目（需额外配置）
+- 需要 NDK 的原生 C/C++ 项目（需额外安装 NDK）
+
+## 镜像构成
+
+### 基础镜像
+
+```
+eclipse-temurin:21-jdk (~350MB)
+```
+
+### 安装的组件
+
+1. **Android SDK cmdline-tools** - SDK 管理工具
+2. **Android SDK Platform 35** - Android 15 平台
+3. **Android SDK Build-Tools 35.0.0** - APK 构建工具
+4. **Android SDK Platform-Tools** - adb、fastboot 等工具
+5. **Gradle 8.9** - 构建工具
+
+### 环境变量
+
+```bash
+ANDROID_HOME=/opt/android-sdk
+ANDROID_SDK_ROOT=/opt/android-sdk
+PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
+```
+
+### 镜像大小
+
+约 1.76GB（包含 JDK、Android SDK、Gradle）
+
+## 高级用法
+
+### 使用 Gradle 缓存
+
+挂载本地 Gradle 缓存目录以加速后续构建：
+
+```bash
+docker run --rm \
+    -v "/path/to/project:/workspace" \
+    -v "$HOME/.gradle:/root/.gradle" \
+    -w /workspace \
+    xianii/android-dev \
+    ./gradlew assembleDebug
+```
+
+### 使用 Android SDK 缓存
+
+挂载本地 Android SDK 缓存以避免重复下载：
+
+```bash
+docker run --rm \
+    -v "/path/to/project:/workspace" \
+    -v "$HOME/.android:/root/.android" \
+    -w /workspace \
+    xianii/android-dev \
+    ./gradlew assembleDebug
+```
+
+### 自定义 SDK 组件
+
+如需安装额外 SDK 组件，可在容器内执行：
+
+```bash
+docker run -it --rm xianii/android-dev bash
+sdkmanager --install "ndk;26.1.10909125"
+```
+
+## 常见问题
+
+### Q: 为什么需要预装 Gradle？
+
+A: 虽然项目通常使用 `gradlew` 自动下载 Gradle，但预装可以避免首次构建时的下载等待。
+
+### Q: 如何使用其他 Android SDK 版本？
+
+A: 可以在容器内使用 `sdkmanager` 安装其他版本，或基于此镜像创建自定义 Dockerfile。
+
+### Q: 构建时出现权限错误怎么办？
+
+A: Docker 容器默认以 root 用户运行，生成的文件属于 root。可使用 `--user $(id -u):$(id -g)` 参数，但需确保 SDK 目录可写。
+
+## 构建自定义镜像
+
+如需自定义镜像，可修改 Dockerfile 后重新构建：
+
+```bash
+# 克隆项目
+git clone <repository-url>
+cd android-dev-docker
+
+# 修改 Dockerfile 后构建
+docker build -t my-android-dev .
+
+# 推送到 Docker Hub
+docker tag my-android-dev myusername/my-android-dev:latest
+docker push myusername/my-android-dev:latest
+```
+
+## 许可证
+
+MIT License
