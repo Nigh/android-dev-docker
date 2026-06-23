@@ -1,10 +1,14 @@
 #!/bin/bash
-# 运行 Android 开发容器
+# 运行 Android 开发容器（交互式，含 USB adb）
 # 用法: ./run.sh [选项]
-#   -u, --user    使用当前用户权限（需要先确保 SDK 目录可写）
+#   -u, --user    使用当前用户权限（需要先确保缓存目录可写）
 #   -h, --help    显示帮助信息
 
-DOCKER_IMAGE="android-dev"
+set -e
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=common.sh
+source "$SCRIPT_DIR/common.sh"
+
 USE_CURRENT_USER=false
 
 while [[ $# -gt 0 ]]; do
@@ -15,7 +19,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         -h|--help)
             echo "用法: ./run.sh [选项]"
-            echo "  -u, --user    使用当前用户权限（需要先确保 SDK 目录可写）"
+            echo "  -u, --user    使用当前用户权限"
             echo "  -h, --help    显示帮助信息"
             exit 0
             ;;
@@ -26,11 +30,20 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-DOCKER_ARGS="-it --rm"
-DOCKER_ARGS="$DOCKER_ARGS -v \"$(pwd):/workspace\""
+ensure_cache_dirs
 
+PROJECT="$(pwd)"
+EXTRA=()
 if [ "$USE_CURRENT_USER" = true ]; then
-    DOCKER_ARGS="$DOCKER_ARGS --user $(id -u):$(id -g)"
+    EXTRA+=(--user "$(id -u):$(id -g)")
 fi
 
-eval docker run $DOCKER_ARGS $DOCKER_IMAGE
+docker run -it --rm "${EXTRA[@]}" \
+    -v "$PROJECT:/workspace" \
+    -v "$HOME/.gradle:/root/.gradle" \
+    -v "$HOME/.android:/root/.android" \
+    -v "$HOME/.adb:/root/.adb" \
+    --device=/dev/bus/usb \
+    -w /workspace \
+    "$DOCKER_IMAGE" \
+    bash

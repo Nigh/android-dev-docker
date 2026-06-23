@@ -2,7 +2,7 @@
 
 [![Docker Hub](https://img.shields.io/docker/pulls/xianii/android-dev)](https://hub.docker.com/r/xianii/android-dev)
 
-精简的 Android 开发 Docker 镜像，用于编译 Android 应用。
+精简的 Android 开发 Docker 镜像，用于**在容器内完成编译与 adb 操作**。请勿混用本机 `adb` 与容器 `adb`，否则会出现反复 USB 授权或 APK 签名不一致无法覆盖安装的问题。
 
 ## 镜像信息
 
@@ -14,6 +14,73 @@
 | Build Tools | 35.0.0 | APK 构建 |
 | Platform Tools | 37.0.0 | adb 等工具 |
 
+## 推荐用法：三个持久化目录
+
+容器每次 `docker run --rm` 都是全新文件系统。以下三个宿主机目录**应始终挂载**，否则每次构建/安装都会出问题：
+
+| 宿主机路径 | 容器路径 | 作用 |
+|------------|----------|------|
+| `~/.gradle` | `/root/.gradle` | Gradle 依赖与构建缓存 |
+| `~/.android` | `/root/.android` | **debug 签名密钥**（`debug.keystore`） |
+| `~/.adb` | `/root/.adb` | **adb RSA 密钥**（USB 调试授权） |
+
+```bash
+mkdir -p ~/.gradle ~/.android ~/.adb
+```
+
+### 编译
+
+```bash
+docker run --rm \
+    -v "$(pwd):/workspace" \
+    -v "$HOME/.gradle:/root/.gradle" \
+    -v "$HOME/.android:/root/.android" \
+    -w /workspace \
+    xianii/android-dev \
+    ./gradlew assembleDebug
+```
+
+### adb（连接 USB 设备）
+
+挂载 `~/.adb`，并传入 USB 设备。`adb` 命令一律在容器内执行，**不要用本机安装的 adb**。
+
+```bash
+docker run --rm \
+    -v "$(pwd):/workspace" \
+    -v "$HOME/.adb:/root/.adb" \
+    -w /workspace \
+    --device=/dev/bus/usb \
+    xianii/android-dev \
+    adb devices
+```
+
+### 编译 + 安装（完整示例）
+
+```bash
+PROJECT=/path/to/your-app
+APK=/workspace/app/build/outputs/apk/debug/app-debug.apk
+
+# 编译
+docker run --rm \
+    -v "$PROJECT:/workspace" \
+    -v "$HOME/.gradle:/root/.gradle" \
+    -v "$HOME/.android:/root/.android" \
+    -w /workspace \
+    xianii/android-dev \
+    ./gradlew assembleDebug
+
+# 安装（先卸载旧包可避免签名冲突残留）
+docker run --rm \
+    -v "$PROJECT:/workspace" \
+    -v "$HOME/.adb:/root/.adb" \
+    -w /workspace \
+    --device=/dev/bus/usb \
+    xianii/android-dev \
+    bash -c 'adb start-server && adb uninstall com.example.app 2>/dev/null; adb install -r -t '"$APK"
+```
+
+实际项目里建议用项目根目录的 `build.sh` 封装上述逻辑（参见 [retroid-controller](https://github.com/xianii/retroid-controller) 的 `build.sh`：`build` / `install` / `adb` 子命令共用同一套挂载）。
+
 ## 快速开始
 
 ### 拉取镜像
@@ -22,41 +89,55 @@
 docker pull xianii/android-dev:latest
 ```
 
-### 编译项目
-
-```bash
-# 编译 Debug APK
-docker run --rm -v "/path/to/project:/workspace" -w /workspace xianii/android-dev ./gradlew assembleDebug
-
-# 编译 Release APK
-docker run --rm -v "/path/to/project:/workspace" -w /workspace xianii/android-dev ./gradlew assembleRelease
-```
-
 ### 交互式开发
 
 ```bash
-docker run -it --rm -v "$(pwd):/workspace" xianii/android-dev bash
+./run.sh
+```
+
+或手动：
+
+```bash
+docker run -it --rm \
+    -v "$(pwd):/workspace" \
+    -v "$HOME/.gradle:/root/.gradle" \
+    -v "$HOME/.android:/root/.android" \
+    -v "$HOME/.adb:/root/.adb" \
+    --device=/dev/bus/usb \
+    -w /workspace \
+    xianii/android-dev \
+    bash
 ```
 
 ## 使用脚本
 
-项目提供以下便捷脚本：
+本仓库脚本默认使用 Hub 镜像 `xianii/android-dev`（可通过环境变量 `ANDROID_DEV_IMAGE` 覆盖，例如本地 `./build.sh` 构建的 `android-dev`）。所有脚本自动挂载 `~/.gradle`、`~/.android`、`~/.adb`。
 
 ### compile.sh - 编译项目
 
 ```bash
-# 用法: ./compile.sh <项目路径> [gradle 任务]
 ./compile.sh /path/to/project assembleDebug
+./compile.sh . assembleRelease
 ```
 
-### run.sh - 运行容器
+### adb.sh - 容器内 adb
 
 ```bash
-# 交互式运行
-./run.sh
+./adb.sh devices
+./adb.sh install -r -t /workspace/app/build/outputs/apk/debug/app-debug.apk
+```
 
-# 使用当前用户权限（需确保 SDK 目录可写）
-./run.sh --user
+### run.sh - 交互式容器
+
+```bash
+./run.sh              # 交互式 shell（含 USB）
+./run.sh --user       # 使用当前用户权限
+```
+
+### build.sh - 构建镜像
+
+```bash
+./build.sh            # 打标签 xianii/android-dev 与 android-dev
 ```
 
 ### test.sh - 测试镜像
@@ -64,6 +145,8 @@ docker run -it --rm -v "$(pwd):/workspace" xianii/android-dev bash
 ```bash
 ./test.sh
 ```
+
+共享逻辑在 `common.sh`（供上述脚本 source，勿直接运行）。
 
 ## 适用范围
 
@@ -117,110 +200,46 @@ PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 
 约 1.76GB（包含 JDK、Android SDK、Gradle）
 
-## 高级用法
+## adb 与设备授权
 
-### 使用 Gradle 缓存
+### 统一使用容器内 adb
 
-挂载本地 Gradle 缓存目录以加速后续构建：
+| 做法 | 结果 |
+|------|------|
+| 编译、安装、调试全部走 Docker + 挂载 `~/.adb` | 授权一次，后续稳定 |
+| 本机 `adb` 与 Docker `adb` 混用 | 两套密钥，设备反复弹授权 |
+| 不挂载 `~/.adb` | 每次容器生成新密钥，设备显示 `unauthorized` |
 
-```bash
-docker run --rm \
-    -v "/path/to/project:/workspace" \
-    -v "$HOME/.gradle:/root/.gradle" \
-    -w /workspace \
-    xianii/android-dev \
-    ./gradlew assembleDebug
-```
+本机 Android Studio 的 adb 密钥通常在 `~/.android/adbkey`，与 Docker 使用的 `~/.adb/adbkey` **不是同一套**。若已混用过，请在设备 **开发者选项 → 撤销 USB 调试授权**，再用容器 adb 重新授权并勾选「始终允许」。
 
-### 使用 Android SDK 缓存
-
-挂载本地 Android SDK 缓存以避免重复下载：
+### 首次授权流程
 
 ```bash
-docker run --rm \
-    -v "/path/to/project:/workspace" \
-    -v "$HOME/.android:/root/.android" \
-    -w /workspace \
-    xianii/android-dev \
-    ./gradlew assembleDebug
-```
-
-### 自定义 SDK 组件
-
-如需安装额外 SDK 组件，可在容器内执行：
-
-```bash
-docker run -it --rm xianii/android-dev bash
-sdkmanager --install "ndk;26.1.10909125"
-```
-
-### 使用 adb 连接设备
-
-adb 授权密钥存储在 `~/.adb` 目录。**必须挂载该目录**，否则每次容器运行会生成新密钥，导致设备需要重新授权。
-
-#### 为什么指纹会变化？
-
-- 容器默认不保存状态，每次运行生成新的 RSA 密钥对
-- 设备端记录的是旧密钥的指纹，新密钥指纹不同，因此显示 `unauthorized`
-
-#### 正确用法
-
-```bash
-# 挂载 adb 密钥目录（必须）
-docker run --rm \
-    -v "/path/to/project:/workspace" \
-    -v "$HOME/.adb:/root/.adb" \
-    -w /workspace \
-    xianii/android-dev \
-    ./gradlew installDebug
-```
-
-#### 首次授权流程
-
-**场景：宿主机没有 adb 密钥**
-
-如果宿主机 `~/.adb` 目录不存在或为空，容器会自动生成新密钥。由于挂载了 volume，密钥会自动持久化到宿主机。
-
-```bash
-# 1. 创建 adb 密钥目录（如不存在）
 mkdir -p ~/.adb
-
-# 2. 运行容器，执行 adb 命令
-docker run --rm \
-    -v "$HOME/.adb:/root/.adb" \
-    xianii/android-dev \
-    adb devices
-
-# 3. 设备端弹出授权对话框，点击"允许 USB 调试"（建议勾选"始终允许"）
-
-# 4. 验证密钥已生成并持久化到宿主机
-ls -la ~/.adb/
-# 应看到 adbkey 和 adbkey.pub 文件
+./adb.sh devices
 ```
 
-**场景：已有 adb 密钥，需要在容器中使用**
+设备弹出对话框后点击「允许 USB 调试」，建议勾选「始终允许来自此计算机」。密钥会写入宿主机 `~/.adb/adbkey`，后续容器自动复用。
 
-如果宿主机已有 adb 密钥（例如 Android Studio 生成的），直接挂载即可：
+### 验证状态
 
 ```bash
-# 直接挂载已有密钥
-docker run --rm \
-    -v "$HOME/.adb:/root/.adb" \
-    xianii/android-dev \
-    adb devices
-
-# 设备端直接显示 "device"（无需重新授权）
+./adb.sh devices
 ```
 
-#### 验证授权状态
+## debug 签名与覆盖安装
 
-```bash
-# 检查设备连接状态
-docker run --rm -v "$HOME/.adb:/root/.adb" xianii/android-dev adb devices
+Debug APK 默认由 `~/.android/debug.keystore` 签名。若不挂载 `~/.android`，每个新容器可能生成**不同的 debug 密钥**，导致：
 
-# 已授权设备显示：device
-# 未授权设备显示：unauthorized
 ```
+INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package ... signatures do not match
+```
+
+**解决办法：**
+
+1. 始终挂载 `-v "$HOME/.android:/root/.android"` 参与编译
+2. 安装前先卸载旧包：`adb uninstall <package>`
+3. 若曾用其他环境（本机 Android Studio、另一台机器）装过同包名应用，必须先卸载再装
 
 ## 常见问题
 
@@ -238,16 +257,21 @@ A: Docker 容器默认以 root 用户运行，生成的文件属于 root。可�
 
 ### Q: adb 设备显示 unauthorized 怎么办？
 
-A: 这是因为未挂载 `~/.adb` 目录，或挂载目录为空导致容器生成了新密钥。解决方法：
-1. 确保挂载 `-v "$HOME/.adb:/root/.adb"`
-2. 在设备端点击"允许 USB 调试"（勾选"始终允许"）
-3. 授权后密钥保存到宿主机，后续容器自动复用
+A:
+1. 确认使用**容器内** adb，且挂载了 `-v "$HOME/.adb:/root/.adb"`
+2. 不要用本机 `adb` 与容器 adb 交替连接同一设备
+3. 设备端撤销旧授权后重新允许，并勾选「始终允许」
+
+### Q: 安装时报签名不同无法覆盖？
+
+A: 编译时未持久化 `~/.android`，或设备上残留了其他环境安装的同包名应用。挂载 `~/.android` 后重新编译，并 `adb uninstall <package>` 再安装。
 
 ### Q: 如何在多个容器间共享 adb 授权？
 
-A: 所有容器都挂载同一个 `~/.adb` 目录即可共享授权：
+A: 所有容器挂载同一个 `~/.adb` 即可（`./adb.sh` 与 `compile.sh` 已默认挂载）：
+
 ```bash
-docker run --rm -v "$HOME/.adb:/root/.adb" xianii/android-dev adb devices
+./adb.sh devices
 ```
 
 ## 构建自定义镜像
@@ -255,16 +279,14 @@ docker run --rm -v "$HOME/.adb:/root/.adb" xianii/android-dev adb devices
 如需自定义镜像，可修改 Dockerfile 后重新构建：
 
 ```bash
-# 克隆项目
 git clone <repository-url>
 cd android-dev-docker
 
-# 修改 Dockerfile 后构建
-docker build -t my-android-dev .
+./build.sh
+# 等价于: docker build -t xianii/android-dev -t android-dev .
 
-# 推送到 Docker Hub
-docker tag my-android-dev myusername/my-android-dev:latest
-docker push myusername/my-android-dev:latest
+docker tag xianii/android-dev myusername/android-dev:latest
+docker push myusername/android-dev:latest
 ```
 
 ## 许可证

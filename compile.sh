@@ -4,8 +4,10 @@
 # 示例: ./compile.sh /path/to/project assembleDebug
 
 set -e
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=common.sh
+source "$SCRIPT_DIR/common.sh"
 
-DOCKER_IMAGE="android-dev"
 PROJECT_PATH="${1:-.}"
 GRADLE_TASK="${2:-assembleDebug}"
 
@@ -22,10 +24,6 @@ fi
 echo "使用 Docker 镜像 $DOCKER_IMAGE 编译项目: $PROJECT_PATH"
 echo "执行 Gradle 任务: $GRADLE_TASK"
 
-docker run --rm \
-    -v "$(realpath "$PROJECT_PATH"):/workspace" \
-    -w /workspace \
-    $DOCKER_IMAGE \
-    ./gradlew "$GRADLE_TASK"
+docker_run --project "$PROJECT_PATH" -- ./gradlew "$GRADLE_TASK"
 
 echo "编译完成！"
