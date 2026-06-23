@@ -1,0 +1,15 @@
+services:
+  android-dev:
+    image: ${ANDROID_DEV_IMAGE:-xianii/android-dev:latest}
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
+    init: true
+    volumes:
+      - ${PROJECT_DIR:-.}:/workspace
+      - ${HOME}/.gradle:/root/.gradle
+      - ${HOME}/.android:/root/.android
+      - ${HOME}/.adb:/root/.adb
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    command: bash

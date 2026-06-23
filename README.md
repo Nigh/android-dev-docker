@@ -9,10 +9,10 @@
 | 组件 | 版本 | 说明 |
 |------|------|------|
 | JDK | OpenJDK 21 | Eclipse Temurin |
-| Gradle | 8.9 | 预装 |
+| Gradle | — | 使用项目 `./gradlew`（不预装全局 Gradle） |
 | Android SDK | 35 (Android 15) | compileSdk 35 |
 | Build Tools | 35.0.0 | APK 构建 |
-| Platform Tools | 37.0.0 | adb 等工具 |
+| Platform Tools | 37.0.0 | adb 等工具（版本已 pin） |
 
 ## 推荐用法：三个持久化目录
 
@@ -54,7 +54,17 @@ docker run --rm \
     adb devices
 ```
 
-### 编译 + 安装（完整示例）
+### 编译 + 安装（推荐）
+
+```bash
+./dev.sh install -u /path/to/your-app --package com.example.app
+```
+
+等价于：挂载三个持久化目录 → `assembleDebug` → 卸载旧包（若指定 `--package`）→ `adb install`。
+
+手动分步示例见下方；也可在外部项目用类似 `build.sh` 封装（如 [retroid-controller](https://github.com/xianii/retroid-controller)）。
+
+### 编译 + 安装（手动分步）
 
 ```bash
 PROJECT=/path/to/your-app
@@ -79,7 +89,7 @@ docker run --rm \
     bash -c 'adb start-server && adb uninstall com.example.app 2>/dev/null; adb install -r -t '"$APK"
 ```
 
-实际项目里建议用项目根目录的 `build.sh` 封装上述逻辑（参见 [retroid-controller](https://github.com/xianii/retroid-controller) 的 `build.sh`：`build` / `install` / `adb` 子命令共用同一套挂载）。
+实际项目里建议用 `./dev.sh` 或项目根目录的封装脚本。
 
 ## 快速开始
 
@@ -109,15 +119,31 @@ docker run -it --rm \
     bash
 ```
 
+或 docker compose（Linux + USB）：
+
+```bash
+mkdir -p ~/.gradle ~/.android ~/.adb
+docker compose run --rm android-dev
+```
+
 ## 使用脚本
 
-本仓库脚本默认使用 Hub 镜像 `xianii/android-dev`（可通过环境变量 `ANDROID_DEV_IMAGE` 覆盖，例如本地 `./build.sh` 构建的 `android-dev`）。所有脚本自动挂载 `~/.gradle`、`~/.android`、`~/.adb`。
+本仓库脚本默认使用 Hub 镜像 `xianii/android-dev`（可通过环境变量 `ANDROID_DEV_IMAGE` 覆盖）。所有脚本自动挂载 `~/.gradle`、`~/.android`；涉及 adb 时挂载 `~/.adb`。
+
+### dev.sh - 统一入口（推荐）
+
+```bash
+./dev.sh compile -u . assembleDebug
+./dev.sh install -u . --package com.example.app
+./dev.sh adb devices
+./dev.sh shell -u
+```
 
 ### compile.sh - 编译项目
 
 ```bash
 ./compile.sh /path/to/project assembleDebug
-./compile.sh . assembleRelease
+./compile.sh -u . assembleRelease    # -u 避免 build/ 归属 root
 ```
 
 ### adb.sh - 容器内 adb
@@ -137,8 +163,11 @@ docker run -it --rm \
 ### build.sh - 构建镜像
 
 ```bash
-./build.sh            # 打标签 xianii/android-dev 与 android-dev
+./build.sh              # 标签 latest + 今日日期 (YYYYMMDD)，构建后自动 test
+./build.sh 1.2.0        # 额外打 xianii/android-dev:1.2.0
 ```
+
+CI：推送到 `main` 会 build+test；推送 `v*` 标签会发布到 Docker Hub（需配置 `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN` secrets）。
 
 ### test.sh - 测试镜像
 
@@ -185,8 +214,9 @@ eclipse-temurin:21-jdk (~350MB)
 1. **Android SDK cmdline-tools** - SDK 管理工具
 2. **Android SDK Platform 35** - Android 15 平台
 3. **Android SDK Build-Tools 35.0.0** - APK 构建工具
-4. **Android SDK Platform-Tools** - adb、fastboot 等工具
-5. **Gradle 8.9** - 构建工具
+4. **Android SDK Platform-Tools 37.0.0** - adb、fastboot 等工具
+
+版本通过 Dockerfile `ARG` 固定，重建镜像不会漂移。项目构建使用 `./gradlew`，不预装全局 Gradle。
 
 ### 环境变量
 
@@ -198,7 +228,7 @@ PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 
 ### 镜像大小
 
-约 1.76GB（包含 JDK、Android SDK、Gradle）
+约 1.47GB（JDK + Android SDK；已移除预装 Gradle）
 
 ## adb 与设备授权
 
@@ -243,17 +273,21 @@ INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package ... signatures do not match
 
 ## 常见问题
 
-### Q: 为什么需要预装 Gradle？
+### Q: 为什么不预装 Gradle？
 
-A: 虽然项目通常使用 `gradlew` 自动下载 Gradle，但预装可以避免首次构建时的下载等待。
-
-### Q: 如何使用其他 Android SDK 版本？
-
-A: 可以在容器内使用 `sdkmanager` 安装其他版本，或基于此镜像创建自定义 Dockerfile。
+A: Android 项目通过 `./gradlew` 使用 wrapper 指定版本。预装全局 Gradle 占 ~145MB 且版本常与项目不一致，已移除。
 
 ### Q: 构建时出现权限错误怎么办？
 
-A: Docker 容器默认以 root 用户运行，生成的文件属于 root。可使用 `--user $(id -u):$(id -g)` 参数，但需确保 SDK 目录可写。
+A: 编译时使用 `./compile.sh -u` 或 `./dev.sh compile -u`，以当前用户身份运行容器。`--user` 模式下缓存目录挂载到 `/home/android-dev/` 而非 `/root/`。
+
+### Q: 如何使用其他 Android SDK 版本？
+
+A: 在容器内用 `sdkmanager` 安装，或修改 Dockerfile 中的 `ARG` 后 `./build.sh` 重建。
+
+### Q: USB adb 在 macOS/Windows 上可用吗？
+
+A: 基本不行。`--device=/dev/bus/usb` 依赖 Linux 原生 Docker；Docker Desktop 不支持同等 USB 透传。任意平台可编译；adb 安装请用 Linux 或网络 adb（`adb connect`）。
 
 ### Q: adb 设备显示 unauthorized 怎么办？
 
@@ -268,7 +302,7 @@ A: 编译时未持久化 `~/.android`，或设备上残留了其他环境安装�
 
 ### Q: 如何在多个容器间共享 adb 授权？
 
-A: 所有容器挂载同一个 `~/.adb` 即可（`./adb.sh` 与 `compile.sh` 已默认挂载）：
+A: 所有容器挂载同一个 `~/.adb` 即可（`./adb.sh`、`./dev.sh adb` 已默认挂载）：
 
 ```bash
 ./adb.sh devices
@@ -283,7 +317,7 @@ git clone <repository-url>
 cd android-dev-docker
 
 ./build.sh
-# 等价于: docker build -t xianii/android-dev -t android-dev .
+# 等价于: DOCKER_BUILDKIT=1 docker build -t xianii/android-dev:latest -t xianii/android-dev:YYYYMMDD ...
 
 docker tag xianii/android-dev myusername/android-dev:latest
 docker push myusername/android-dev:latest

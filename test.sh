@@ -6,32 +6,48 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/common.sh"
 
 echo "=== 测试 Android 开发 Docker 镜像 ($DOCKER_IMAGE) ==="
-echo ""
 
-echo "1. 测试 Java 版本:"
-docker run --rm "$DOCKER_IMAGE" java -version
-echo ""
+docker run --rm "$DOCKER_IMAGE" bash -c '
+set -euo pipefail
+fail() { echo "FAIL: $*" >&2; exit 1; }
 
-echo "2. 测试 Gradle 版本:"
-docker run --rm "$DOCKER_IMAGE" gradle --version | head -20
-echo ""
+echo "1. Java"
+java -version >/dev/null 2>&1 || fail "java missing"
 
-echo "3. 测试 Android SDK 组件:"
-docker run --rm "$DOCKER_IMAGE" /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --list_installed
-echo ""
+echo "2. Android SDK"
+sdkmanager --list_installed | grep -q "build-tools;35.0.0" || fail "build-tools 35.0.0 missing"
+sdkmanager --list_installed | grep -q "platforms;android-35" || fail "platform android-35 missing"
+sdkmanager --list_installed | grep -q "platform-tools.*37.0.0" || fail "platform-tools 37.0.0 missing"
 
-echo "4. 测试 adb:"
-docker run --rm "$DOCKER_IMAGE" adb version
-echo ""
+echo "3. adb"
+adb version | grep -q "Version 37.0.0" || fail "adb version mismatch"
 
-echo "5. 测试环境变量:"
-docker run --rm "$DOCKER_IMAGE" env | grep -E "(ANDROID_HOME|ANDROID_SDK_ROOT|PATH)"
-echo ""
+echo "4. env"
+[ "$ANDROID_HOME" = /opt/android-sdk ] || fail "ANDROID_HOME wrong"
+[ "$ANDROID_SDK_ROOT" = /opt/android-sdk ] || fail "ANDROID_SDK_ROOT wrong"
+echo "$PATH" | grep -q platform-tools || fail "PATH missing platform-tools"
 
-echo "6. 测试持久化目录挂载:"
+echo "5. no global gradle (projects use ./gradlew)"
+if command -v gradle >/dev/null 2>&1; then
+    fail "unexpected global gradle installed"
+fi
+
+echo "ALL_OK"
+'
+
 ensure_cache_dirs
-docker_run -- adb get-state 2>/dev/null || true
-echo "    ~/.gradle ~/.android ~/.adb 已就绪"
-echo ""
+home="$(container_home)"
+docker run --rm \
+    -v "$HOME/.gradle:${home}/.gradle" \
+    -v "$HOME/.android:${home}/.android" \
+    -v "$HOME/.adb:${home}/.adb" \
+    -e "GRADLE_USER_HOME=${home}/.gradle" \
+    -e "ANDROID_SDK_HOME=${home}/.android" \
+    "$DOCKER_IMAGE" bash -c '
+set -euo pipefail
+[ -d /root/.gradle ] && [ -d /root/.android ] && [ -d /root/.adb ] || { echo "FAIL: cache mounts missing"; exit 1; }
+echo "6. volume mounts OK"
+'
 
+echo ""
 echo "=== 所有测试通过！ ==="
