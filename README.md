@@ -177,10 +177,40 @@ docker run --rm \
 
 #### 首次授权流程
 
-1. 确保宿主机 `~/.adb` 目录存在（如不存在，`mkdir -p ~/.adb`）
-2. 运行容器，执行 adb 命令
-3. 设备端弹出授权对话框，点击"允许 USB 调试"（建议勾选"始终允许"）
-4. 授权后，密钥保存到宿主机 `~/.adb`，后续容器自动复用
+**场景：宿主机没有 adb 密钥**
+
+如果宿主机 `~/.adb` 目录不存在或为空，容器会自动生成新密钥。由于挂载了 volume，密钥会自动持久化到宿主机。
+
+```bash
+# 1. 创建 adb 密钥目录（如不存在）
+mkdir -p ~/.adb
+
+# 2. 运行容器，执行 adb 命令
+docker run --rm \
+    -v "$HOME/.adb:/root/.adb" \
+    xianii/android-dev \
+    adb devices
+
+# 3. 设备端弹出授权对话框，点击"允许 USB 调试"（建议勾选"始终允许"）
+
+# 4. 验证密钥已生成并持久化到宿主机
+ls -la ~/.adb/
+# 应看到 adbkey 和 adbkey.pub 文件
+```
+
+**场景：已有 adb 密钥，需要在容器中使用**
+
+如果宿主机已有 adb 密钥（例如 Android Studio 生成的），直接挂载即可：
+
+```bash
+# 直接挂载已有密钥
+docker run --rm \
+    -v "$HOME/.adb:/root/.adb" \
+    xianii/android-dev \
+    adb devices
+
+# 设备端直接显示 "device"（无需重新授权）
+```
 
 #### 验证授权状态
 
