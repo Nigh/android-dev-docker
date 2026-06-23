@@ -1,7 +1,7 @@
 #!/bin/bash
 # 运行 Android 开发容器（交互式，含 USB adb）
 # 用法: ./run.sh [选项]
-#   -u, --user    使用当前用户权限（需要先确保缓存目录可写）
+#   -u, --user    使用当前用户权限
 #   -h, --help    显示帮助信息
 
 set -e
@@ -30,20 +30,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-ensure_cache_dirs
-
-PROJECT="$(pwd)"
-EXTRA=()
 if [ "$USE_CURRENT_USER" = true ]; then
-    EXTRA+=(--user "$(id -u):$(id -g)")
+    docker_run --interactive --usb --user --project "$(pwd)" -- bash
+else
+    docker_run --interactive --usb --project "$(pwd)" -- bash
 fi
-
-docker run -it --rm "${EXTRA[@]}" \
-    -v "$PROJECT:/workspace" \
-    -v "$HOME/.gradle:/root/.gradle" \
-    -v "$HOME/.android:/root/.android" \
-    -v "$HOME/.adb:/root/.adb" \
-    --device=/dev/bus/usb \
-    -w /workspace \
-    "$DOCKER_IMAGE" \
-    bash

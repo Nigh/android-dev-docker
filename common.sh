@@ -5,13 +5,25 @@ ensure_cache_dirs() {
     mkdir -p "$HOME/.gradle" "$HOME/.android" "$HOME/.adb"
 }
 
-# Usage: docker_run [--usb] [--project DIR] -- <command...>
+container_home() {
+    if [ -n "${DOCKER_RUN_USER:-}" ]; then
+        echo "/home/android-dev"
+    else
+        echo "/root"
+    fi
+}
+
+# Usage: docker_run [--interactive] [--usb] [--user] [--project DIR] [--] <command...>
 docker_run() {
-    local usb=0
+    local usb=0 interactive=0
     local project=""
+    DOCKER_RUN_USER=""
+
     while [ $# -gt 0 ]; do
         case "$1" in
+            --interactive) interactive=1; shift ;;
             --usb) usb=1; shift ;;
+            --user) DOCKER_RUN_USER=1; shift ;;
             --project)
                 project="$2"
                 shift 2
@@ -23,12 +35,26 @@ docker_run() {
 
     ensure_cache_dirs
 
-    local -a args=(
-        docker run --rm
-        -v "$HOME/.gradle:/root/.gradle"
-        -v "$HOME/.android:/root/.android"
-        -v "$HOME/.adb:/root/.adb"
+    local home
+    home="$(container_home)"
+
+    local -a args=(docker run --rm)
+    if [ "$interactive" -eq 1 ]; then
+        args+=(-it --init)
+    fi
+    if [ -n "$DOCKER_RUN_USER" ]; then
+        args+=(--user "$(id -u):$(id -g)" -e "HOME=$home")
+    fi
+
+    args+=(
+        -v "$HOME/.gradle:$home/.gradle"
+        -v "$HOME/.android:$home/.android"
+        -e "GRADLE_USER_HOME=$home/.gradle"
+        -e "ANDROID_SDK_HOME=$home/.android"
     )
+    if [ "$usb" -eq 1 ] || [ -n "$DOCKER_RUN_USER" ]; then
+        args+=(-v "$HOME/.adb:$home/.adb")
+    fi
     if [ -n "$project" ]; then
         args+=(-v "$(realpath "$project"):/workspace" -w /workspace)
     fi
@@ -41,9 +67,11 @@ docker_run() {
 
 ADB_INIT='
 ensure_adb_key() {
-    if [ ! -s /root/.adb/adbkey ]; then
-        adb keygen /root/.adb/adbkey
-        chmod 600 /root/.adb/adbkey
+    mkdir -p "$HOME/.adb"
+    chmod 700 "$HOME/.adb"
+    if [ ! -s "$HOME/.adb/adbkey" ]; then
+        adb keygen "$HOME/.adb/adbkey"
+        chmod 600 "$HOME/.adb/adbkey"
         echo "==> New adb key in ~/.adb — authorize once on device (Always allow)."
     fi
     adb start-server >/dev/null 2>&1
