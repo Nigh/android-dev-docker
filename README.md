@@ -156,22 +156,41 @@ sdkmanager --install "ndk;26.1.10909125"
 
 ### 使用 adb 连接设备
 
-adb 授权密钥存储在 `~/.adb` 目录。Docker 容器每次运行都会生成新密钥，需要挂载该目录以持久化授权：
+adb 授权密钥存储在 `~/.adb` 目录。**必须挂载该目录**，否则每次容器运行会生成新密钥，导致设备需要重新授权。
+
+#### 为什么指纹会变化？
+
+- 容器默认不保存状态，每次运行生成新的 RSA 密钥对
+- 设备端记录的是旧密钥的指纹，新密钥指纹不同，因此显示 `unauthorized`
+
+#### 正确用法
 
 ```bash
-# 挂载 adb 密钥目录
+# 挂载 adb 密钥目录（必须）
 docker run --rm \
     -v "/path/to/project:/workspace" \
     -v "$HOME/.adb:/root/.adb" \
     -w /workspace \
     xianii/android-dev \
     ./gradlew installDebug
-
-# 首次连接设备时，需要在设备上确认授权
-# 后续连接将自动使用已授权的密钥
 ```
 
-**注意：** 如果设备未授权，`adb devices` 会显示 `unauthorized`。请在设备上点击"允许 USB 调试"。
+#### 首次授权流程
+
+1. 确保宿主机 `~/.adb` 目录存在（如不存在，`mkdir -p ~/.adb`）
+2. 运行容器，执行 adb 命令
+3. 设备端弹出授权对话框，点击"允许 USB 调试"（建议勾选"始终允许"）
+4. 授权后，密钥保存到宿主机 `~/.adb`，后续容器自动复用
+
+#### 验证授权状态
+
+```bash
+# 检查设备连接状态
+docker run --rm -v "$HOME/.adb:/root/.adb" xianii/android-dev adb devices
+
+# 已授权设备显示：device
+# 未授权设备显示：unauthorized
+```
 
 ## 常见问题
 
@@ -186,6 +205,20 @@ A: 可以在容器内使用 `sdkmanager` 安装其他版本，或基于此镜像
 ### Q: 构建时出现权限错误怎么办？
 
 A: Docker 容器默认以 root 用户运行，生成的文件属于 root。可使用 `--user $(id -u):$(id -g)` 参数，但需确保 SDK 目录可写。
+
+### Q: adb 设备显示 unauthorized 怎么办？
+
+A: 这是因为未挂载 `~/.adb` 目录，或挂载目录为空导致容器生成了新密钥。解决方法：
+1. 确保挂载 `-v "$HOME/.adb:/root/.adb"`
+2. 在设备端点击"允许 USB 调试"（勾选"始终允许"）
+3. 授权后密钥保存到宿主机，后续容器自动复用
+
+### Q: 如何在多个容器间共享 adb 授权？
+
+A: 所有容器都挂载同一个 `~/.adb` 目录即可共享授权：
+```bash
+docker run --rm -v "$HOME/.adb:/root/.adb" xianii/android-dev adb devices
+```
 
 ## 构建自定义镜像
 
