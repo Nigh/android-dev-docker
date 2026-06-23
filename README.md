@@ -18,11 +18,13 @@
 
 容器每次 `docker run --rm` 都是全新文件系统。以下三个宿主机目录**应始终挂载**，否则每次构建/安装都会出问题：
 
-| 宿主机路径 | 容器路径 | 作用 |
-|------------|----------|------|
-| `~/.gradle` | `/root/.gradle` | Gradle 依赖与构建缓存 |
-| `~/.android` | `/root/.android` | **debug 签名密钥**（`debug.keystore`） |
-| `~/.adb` | `/root/.adb` | **adb RSA 密钥**（USB 调试授权） |
+| 宿主机路径 | 容器路径（root） | 容器路径（`--user`） | 作用 |
+|------------|------------------|----------------------|------|
+| `~/.gradle` | `/root/.gradle` | `/home/android-dev/.gradle` | Gradle 依赖与构建缓存 |
+| `~/.android` | `/root/.android` | `/home/android-dev/.android` | **debug 签名密钥**（`debug.keystore`） |
+| `~/.adb` | `/root/.adb` | `/home/android-dev/.adb` | **adb RSA 密钥**（USB 调试授权） |
+
+`./adb.sh`、`./dev.sh adb/install` 与默认 `./run.sh` 均以 **`--user $(id -u):$(id -g)`** 运行，并挂载到 `/home/android-dev/`，避免 root 在宿主机 `~/.adb` 写入密钥导致后续权限错误。
 
 ```bash
 mkdir -p ~/.gradle ~/.android ~/.adb
@@ -42,17 +44,20 @@ docker run --rm \
 
 ### adb（连接 USB 设备）
 
-挂载 `~/.adb`，并传入 USB 设备。`adb` 命令一律在容器内执行，**不要用本机安装的 adb**。
+挂载 `~/.adb`，传入 USB 设备，并以当前用户运行（与 `./adb.sh` 相同）。`adb` 一律在容器内执行，**不要用本机 adb**。
 
 ```bash
 docker run --rm \
-    -v "$(pwd):/workspace" \
-    -v "$HOME/.adb:/root/.adb" \
-    -w /workspace \
     --device=/dev/bus/usb \
+    --group-add "$(getent group plugdev | cut -d: -f3)" \
+    --user "$(id -u):$(id -g)" \
+    -e HOME=/home/android-dev \
+    -v "$HOME/.adb:/home/android-dev/.adb" \
     xianii/android-dev \
     adb devices
 ```
+
+或直接：`./adb.sh devices`
 
 ### 编译 + 安装（推荐）
 
@@ -81,10 +86,13 @@ docker run --rm \
 
 # 安装（先卸载旧包可避免签名冲突残留）
 docker run --rm \
-    -v "$PROJECT:/workspace" \
-    -v "$HOME/.adb:/root/.adb" \
-    -w /workspace \
     --device=/dev/bus/usb \
+    --group-add "$(getent group plugdev | cut -d: -f3)" \
+    --user "$(id -u):$(id -g)" \
+    -e HOME=/home/android-dev \
+    -v "$HOME/.adb:/home/android-dev/.adb" \
+    -v "$PROJECT:/workspace" \
+    -w /workspace \
     xianii/android-dev \
     bash -c 'adb start-server && adb uninstall com.example.app 2>/dev/null; adb install -r -t '"$APK"
 ```
@@ -156,8 +164,8 @@ docker compose run --rm android-dev
 ### run.sh - 交互式容器
 
 ```bash
-./run.sh              # 交互式 shell（含 USB）
-./run.sh --user       # 使用当前用户权限
+./run.sh              # 交互式 shell（USB，默认当前用户）
+./run.sh --root       # 以 root 运行（不推荐，可能污染 ~/.adb 权限）
 ```
 
 ### build.sh - 构建镜像
@@ -215,6 +223,8 @@ eclipse-temurin:21-jdk (~350MB)
 2. **Android SDK Platform 35** - Android 15 平台
 3. **Android SDK Build-Tools 35.0.0** - APK 构建工具
 4. **Android SDK Platform-Tools 37.0.0** - adb、fastboot 等工具
+5. **libusb-1.0-0、usbutils** - 容器内 adb USB 访问
+6. **`/home/android-dev`** - `--user` 模式下的 HOME（adb 密钥等）
 
 版本通过 Dockerfile `ARG` 固定，重建镜像不会漂移。项目构建使用 `./gradlew`，不预装全局 Gradle。
 
@@ -236,9 +246,9 @@ PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 
 | 做法 | 结果 |
 |------|------|
-| 编译、安装、调试全部走 Docker + 挂载 `~/.adb` | 授权一次，后续稳定 |
+| 编译、安装、调试全部走 Docker + 挂载 `~/.adb`（脚本默认 `--user`） | 授权一次，后续稳定 |
 | 本机 `adb` 与 Docker `adb` 混用 | 两套密钥，设备反复弹授权 |
-| 不挂载 `~/.adb` | 每次容器生成新密钥，设备显示 `unauthorized` |
+| 不挂载 `~/.adb` 或以 root 写密钥 | 每次容器生成新密钥或宿主机权限错误 |
 
 本机 Android Studio 的 adb 密钥通常在 `~/.android/adbkey`，与 Docker 使用的 `~/.adb/adbkey` **不是同一套**。若已混用过，请在设备 **开发者选项 → 撤销 USB 调试授权**，再用容器 adb 重新授权并勾选「始终允许」。
 
@@ -279,7 +289,15 @@ A: Android 项目通过 `./gradlew` 使用 wrapper 指定版本。预装全局 G
 
 ### Q: 构建时出现权限错误怎么办？
 
-A: 编译时使用 `./compile.sh -u` 或 `./dev.sh compile -u`，以当前用户身份运行容器。`--user` 模式下缓存目录挂载到 `/home/android-dev/` 而非 `/root/`。
+A: 编译时使用 `./compile.sh -u` 或 `./dev.sh compile -u`，以当前用户身份运行容器。`--user` 模式下缓存目录挂载到 `/home/android-dev/` 而非 `/root/`。adb 相关脚本（`adb.sh`、`dev.sh install`）已默认 `--user`。
+
+### Q: USB adb 设备列表为空怎么办？
+
+A:
+1. 确认宿主机用户在 `plugdev` 组（`groups` 应包含 `plugdev`）
+2. 使用 `./adb.sh devices`（已含 `--device=/dev/bus/usb` 与 `--group-add plugdev`）
+3. 确认镜像含 `libusb-1.0-0`（本仓库 Dockerfile 已安装）
+4. 若 `~/.adb/adbkey` 曾被 root 创建：`sudo chown -R $USER:$USER ~/.adb` 后重新授权
 
 ### Q: 如何使用其他 Android SDK 版本？
 
@@ -292,9 +310,10 @@ A: 基本不行。`--device=/dev/bus/usb` 依赖 Linux 原生 Docker；Docker De
 ### Q: adb 设备显示 unauthorized 怎么办？
 
 A:
-1. 确认使用**容器内** adb，且挂载了 `-v "$HOME/.adb:/root/.adb"`
+1. 确认使用**容器内** adb，且挂载了 `-v "$HOME/.adb:/home/android-dev/.adb"`（或 `./adb.sh`）
 2. 不要用本机 `adb` 与容器 adb 交替连接同一设备
 3. 设备端撤销旧授权后重新允许，并勾选「始终允许」
+4. 若密钥文件属主为 root，见上条 `chown` 说明
 
 ### Q: 安装时报签名不同无法覆盖？
 

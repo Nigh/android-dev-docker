@@ -109,7 +109,7 @@ adb uninstall '$PACKAGE' 2>/dev/null || true"
 exec adb $(printf '%q ' "${adb_args[@]}")"
 
         # shellcheck disable=SC2086
-        docker_run --usb --project "$PROJECT_PATH" bash -c "$install_cmd"
+        docker_run --usb --user --project "$PROJECT_PATH" bash -c "$install_cmd"
         ;;
     ""|-h|--help|help)
         usage
