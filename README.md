@@ -1,5 +1,7 @@
 # Android Dev Docker
 
+[![Docker Hub](https://img.shields.io/docker/pulls/xianii/android-dev)](https://hub.docker.com/r/xianii/android-dev)
+
 精简的 Android 开发 Docker 镜像，用于编译 Android 应用。
 
 ## 镜像信息
