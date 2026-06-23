@@ -154,6 +154,25 @@ docker run -it --rm xianii/android-dev bash
 sdkmanager --install "ndk;26.1.10909125"
 ```
 
+### 使用 adb 连接设备
+
+adb 授权密钥存储在 `~/.adb` 目录。Docker 容器每次运行都会生成新密钥，需要挂载该目录以持久化授权：
+
+```bash
+# 挂载 adb 密钥目录
+docker run --rm \
+    -v "/path/to/project:/workspace" \
+    -v "$HOME/.adb:/root/.adb" \
+    -w /workspace \
+    xianii/android-dev \
+    ./gradlew installDebug
+
+# 首次连接设备时，需要在设备上确认授权
+# 后续连接将自动使用已授权的密钥
+```
+
+**注意：** 如果设备未授权，`adb devices` 会显示 `unauthorized`。请在设备上点击"允许 USB 调试"。
+
 ## 常见问题
 
 ### Q: 为什么需要预装 Gradle？
