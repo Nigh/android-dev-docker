@@ -13,8 +13,10 @@ if [ $# -eq 0 ]; then
     exit 1
 fi
 
+warn_adb_key_permissions
+
 # shellcheck disable=SC2046
-docker_run --usb bash -c "$ADB_INIT
+docker_run --usb --user bash -c "$ADB_INIT
 ensure_adb_key
 exec adb $(printf '%q ' "$@")
 "

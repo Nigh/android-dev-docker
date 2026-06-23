@@ -32,6 +32,14 @@ if command -v gradle >/dev/null 2>&1; then
     fail "unexpected global gradle installed"
 fi
 
+echo "6. USB deps"
+dpkg -s libusb-1.0-0 >/dev/null 2>&1 || fail "libusb-1.0-0 missing"
+command -v lsusb >/dev/null 2>&1 || fail "usbutils (lsusb) missing"
+
+echo "7. non-root HOME for --user runs"
+[ -d /home/android-dev ] || fail "/home/android-dev missing"
+[ -d /home/android-dev/.adb ] || fail "/home/android-dev/.adb missing"
+
 echo "ALL_OK"
 '
 
@@ -46,7 +54,18 @@ docker run --rm \
     "$DOCKER_IMAGE" bash -c '
 set -euo pipefail
 [ -d /root/.gradle ] && [ -d /root/.android ] && [ -d /root/.adb ] || { echo "FAIL: cache mounts missing"; exit 1; }
-echo "6. volume mounts OK"
+echo "8. volume mounts OK"
+'
+
+docker run --rm \
+    --user "$(id -u):$(id -g)" \
+    -e HOME=/home/android-dev \
+    -v "$HOME/.adb:/home/android-dev/.adb" \
+    "$DOCKER_IMAGE" bash -c '
+set -euo pipefail
+[ "$HOME" = /home/android-dev ] || { echo "FAIL: HOME wrong for --user run"; exit 1; }
+[ -d "$HOME/.adb" ] || { echo "FAIL: adb mount target missing"; exit 1; }
+echo "9. --user HOME OK"
 '
 
 echo ""

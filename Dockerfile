@@ -34,6 +34,17 @@ RUN set -eux; \
 RUN apt-get purge -y --auto-remove wget unzip && \
     rm -rf /var/lib/apt/lists/*
 
+# adb USB: libusb stack + non-root HOME for --user $(id -u):$(id -g) runs
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && \
+    apt-get install -y --no-install-recommends libusb-1.0-0 usbutils && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN groupadd -g 46 plugdev || true; \
+    useradd -m -d /home/android-dev -s /bin/bash android-dev || true; \
+    mkdir -p /home/android-dev/.adb && chmod 755 /home/android-dev
+
 WORKDIR /workspace
 
 CMD ["bash"]

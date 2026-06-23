@@ -1,8 +1,20 @@
 # Shared docker helpers — source from repo scripts, do not execute directly.
 DOCKER_IMAGE="${ANDROID_DEV_IMAGE:-xianii/android-dev}"
 
+plugdev_gid() {
+    getent group plugdev 2>/dev/null | cut -d: -f3 || true
+}
+
 ensure_cache_dirs() {
     mkdir -p "$HOME/.gradle" "$HOME/.android" "$HOME/.adb"
+}
+
+warn_adb_key_permissions() {
+    if [ -e "$HOME/.adb/adbkey" ] && [ ! -r "$HOME/.adb/adbkey" ]; then
+        echo "Warning: ~/.adb/adbkey is not readable (often root-owned from an old container run)." >&2
+        echo "Fix: sudo chown -R \"$(id -un):$(id -gn)\" \"$HOME/.adb\"" >&2
+        echo "Then remove the key and re-run ./adb.sh devices to regenerate." >&2
+    fi
 }
 
 container_home() {
@@ -60,6 +72,11 @@ docker_run() {
     fi
     if [ "$usb" -eq 1 ]; then
         args+=(--device=/dev/bus/usb)
+        local plugdev
+        plugdev="$(plugdev_gid)"
+        if [ -n "$plugdev" ]; then
+            args+=(--group-add "$plugdev")
+        fi
     fi
     args+=("$DOCKER_IMAGE" "$@")
     "${args[@]}"
